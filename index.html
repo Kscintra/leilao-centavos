@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0f24">
+<title>Leilão de Centavos</title>
+<link rel="stylesheet" href="/assets/estilo.css?v=20261218-1">
+</head>
+<body>
+<header class="topo">
+  <div class="logo">🔨</div>
+  <div class="cresce" style="flex:1;min-width:200px">
+    <h1>Leilão de <span>Centavos</span></h1>
+    <p class="mut">Cada lance sobe só centavos e reinicia o cronômetro. O último lance leva!</p>
+  </div>
+  <div id="conta"></div>
+</header>
+
+<main>
+  <div id="msg"></div>
+
+  <section id="entrar" class="card" hidden>
+    <h3>Participar</h3>
+    <p class="mut">Nome, WhatsApp e um código de acesso secreto criado por você
+      (ele protege seu saldo de lances).</p>
+    <label>Nome<input id="nome" autocomplete="name" placeholder="Seu nome"></label>
+    <label>WhatsApp<input id="whatsapp" inputmode="tel" autocomplete="tel" placeholder="(14) 99999-9999"></label>
+    <label>Código de acesso<input id="codigo" type="password" placeholder="Mínimo 4 caracteres"></label>
+    <button id="btn-entrar" onclick="entrar(this)">Entrar / criar conta</button>
+  </section>
+
+  <h2>🔴 Ao vivo</h2>
+  <div id="vivos" class="grade"><p class="mut">Carregando…</p></div>
+
+  <h2>🗓️ Próximos</h2>
+  <div id="agendados" class="grade"><p class="mut">Carregando…</p></div>
+
+  <h2>🏆 Encerrados</h2>
+  <div id="encerrados" class="grade"><p class="mut">Carregando…</p></div>
+
+  <section id="meus" hidden>
+    <h2>Meus lances e pagamentos</h2>
+    <div id="meus-corpo" class="card"></div>
+  </section>
+
+  <section class="card">
+    <h3>Como funciona</h3>
+    <p class="mut">1. Compre lances no Pix (cada lance custa <b id="preco-lance">R$ 1,00</b>).<br>
+    2. Cada lance dado sobe o preço do produto em centavos e volta o cronômetro.<br>
+    3. Quando o tempo acaba, quem deu o último lance leva e paga só o preço final no Pix.<br>
+    Lances dados não voltam, ganhando ou perdendo.</p>
+  </section>
+</main>
+
+<div class="barra"><div class="dentro">
+  <span id="saldo" class="saldo">Entre para participar</span>
+  <span style="flex:1"></span>
+  <button class="sec" onclick="abrirComprar()">Comprar lances no Pix</button>
+</div></div>
+
+<dialog id="dlg-comprar">
+  <h3>Comprar lances no Pix</h3>
+  <p class="mut">Cada lance custa <b class="preco-lance">R$ 1,00</b>.</p>
+  <div class="linha" style="margin:12px 0">
+    <button class="sec" onclick="qtd(10)">10 lances</button>
+    <button class="sec" onclick="qtd(25)">25 lances</button>
+    <button class="sec" onclick="qtd(50)">50 lances</button>
+    <button class="sec" onclick="qtd(100)">100 lances</button>
+  </div>
+  <label>Quantidade<input id="quantidade" type="number" min="1" max="1000" value="10"></label>
+  <div id="comprar-msg"></div>
+  <div id="comprar-pix"></div>
+  <div class="linha">
+    <button onclick="gerarPixLances(this)">Gerar Pix</button>
+    <button class="sec" onclick="$('dlg-comprar').close()">Fechar</button>
+  </div>
+</dialog>
+
+<dialog id="dlg-final">
+  <div id="final-corpo"></div>
+  <button class="sec" onclick="$('dlg-final').close()">Fechar</button>
+</dialog>
+
+<script src="/assets/comum.js?v=20261218-1"></script>
+<script>
+let token = localStorage.getItem('leilaoToken') || '';
+let D = null, desvioRelogio = 0, dandoLance = false;
+
+const agora = () => Date.now() + desvioRelogio;
+function restante(l) {
+  const alvo = l.status === 'ao_vivo' ? l.termina_em : l.inicia_em;
+  if (!alvo) return '';
+  const ms = new Date(alvo) - agora();
+  if (ms <= 0) return l.status === 'ao_vivo' ? 'Encerrando…' : 'Começando…';
+  const s = Math.floor(ms / 1000);
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600),
+        m = Math.floor(s % 3600 / 60), seg = s % 60;
+  const dois = n => String(n).padStart(2, '0');
+  return d ? `${d}d ${dois(h)}:${dois(m)}:${dois(seg)}`
+           : `${dois(h)}:${dois(m)}:${dois(seg)}`;
+}
+function selo(l) {
+  return { ao_vivo: '<span class="selo vivo">● AO VIVO</span>',
+    agendado: '<span class="selo agendado">AGENDADO</span>',
+    encerrado: '<span class="selo encerrado">ENCERRADO</span>',
+    cancelado: '<span class="selo cancelado">CANCELADO</span>' }[l.status] || '';
+}
+function cardLeilao(l) {
+  const eu = D.eu, souLider = eu && l.lider_id === eu.id, souVencedor = eu && l.vencedor_id === eu.id;
+  let acao = '';
+  if (l.status === 'ao_vivo') {
+    acao = !eu ? `<button class="ouro" onclick="focarEntrar()">Entrar para dar lance</button>`
+      : souLider ? `<button class="ouro" disabled>Você está ganhando 🏆</button>`
+      : `<button class="ouro" onclick="darLance('${l.id}',this)">Dar lance · ${money(D.preco_lance)}</button>`;
+  } else if (l.status === 'encerrado' && souVencedor && !l.preco_final_pago) {
+    acao = `<button class="ouro" onclick="pagarFinal('${l.id}',this)">Pagar preço final no Pix · ${money(l.preco_atual)}</button>`;
+  } else if (l.status === 'encerrado' && souVencedor) {
+    acao = `<div class="aviso ok">Preço final pago. Parabéns! 🎉</div>`;
+  }
+  return `<article class="card leilao">
+    ${l.foto_url ? `<img class="foto" src="${esc(l.foto_url)}" alt="${esc(l.titulo)}">`
+                 : '<div class="semfoto">🎁</div>'}
+    <div class="corpo">
+      <div>${selo(l)}</div>
+      <h3>${esc(l.titulo)}</h3>
+      ${l.descricao ? `<p class="mut">${esc(l.descricao)}</p>` : ''}
+      ${Number(l.valor_mercado) ? `<p class="mut peq">Vale ${money(l.valor_mercado)}</p>` : ''}
+      <div class="preco">${money(l.preco_atual)}</div>
+      <p class="mut peq">sobe ${money(l.incremento)} por lance · ${l.total_lances} lance(s)</p>
+      ${l.status === 'ao_vivo' ? `<div class="relogio" data-relogio="${l.id}">--:--:--</div>
+        <p class="mut">Líder: <b>${esc(l.lider_nome || 'ninguém ainda')}</b>${souLider ? ' (você)' : ''}</p>` : ''}
+      ${l.status === 'agendado' ? `<p class="mut">Começa ${dataHora(l.inicia_em)}<br>
+        <span class="relogio" data-relogio="${l.id}">--:--:--</span></p>` : ''}
+      ${l.status === 'encerrado' ? `<p class="mut">Vencedor: <b>${esc(l.vencedor_nome || 'sem lances')}</b></p>` : ''}
+      <span style="flex:1"></span>${acao}
+    </div></article>`;
+}
+function desenhar() {
+  if (!D) return;
+  $('preco-lance').textContent = money(D.preco_lance);
+  document.querySelectorAll('.preco-lance').forEach(e => e.textContent = money(D.preco_lance));
+  const vivos = D.leiloes.filter(l => l.status === 'ao_vivo');
+  const agendados = D.leiloes.filter(l => l.status === 'agendado');
+  const encerrados = D.leiloes.filter(l => ['encerrado', 'cancelado'].includes(l.status));
+  $('vivos').innerHTML = vivos.length ? vivos.map(cardLeilao).join('')
+    : '<p class="mut">Nenhum leilão ao vivo agora.</p>';
+  $('agendados').innerHTML = agendados.length ? agendados.map(cardLeilao).join('')
+    : '<p class="mut">Nenhum leilão agendado.</p>';
+  $('encerrados').innerHTML = encerrados.length ? encerrados.map(cardLeilao).join('')
+    : '<p class="mut">Nenhum leilão encerrado ainda.</p>';
+  $('entrar').hidden = !!D.eu;
+  $('conta').innerHTML = D.eu
+    ? `<span class="mut">Olá, <b>${esc(D.eu.nome)}</b></span>
+       <button class="sec peqbtn" onclick="sair()">Sair</button>` : '';
+  $('saldo').textContent = D.eu ? `🎟️ ${D.eu.saldo_lances} lance(s)` : 'Entre para participar';
+  $('meus').hidden = !D.eu;
+  if (D.eu) {
+    const titulo = id => (D.leiloes.find(l => l.id === id) || {}).titulo || 'Leilão';
+    $('meus-corpo').innerHTML =
+      '<h3>Pagamentos</h3>' + (D.eu.pagamentos.length
+        ? '<div class="rolagem"><table><tr><th>Data</th><th>Tipo</th><th>Valor</th><th>Status</th></tr>' +
+          D.eu.pagamentos.map(p => `<tr><td>${dataHora(p.criado_em)}</td>
+            <td>${p.tipo === 'lances' ? p.quantidade_lances + ' lance(s)' : 'Preço final · ' + esc(titulo(p.leilao_id))}</td>
+            <td>${money(p.valor)}</td><td>${esc(p.status)}</td></tr>`).join('') + '</table></div>'
+        : '<p class="mut">Nenhum pagamento ainda.</p>') +
+      '<h3 style="margin-top:16px">Meus lances</h3>' + (D.eu.lances.length
+        ? '<div class="rolagem"><table><tr><th>Data</th><th>Leilão</th><th>Preço após</th></tr>' +
+          D.eu.lances.map(l => `<tr><td>${dataHora(l.criado_em)}</td>
+            <td>${esc(titulo(l.leilao_id))}</td><td>${money(l.preco_apos)}</td></tr>`).join('') + '</table></div>'
+        : '<p class="mut">Nenhum lance ainda.</p>');
+  }
+  tique();
+}
+function tique() {
+  if (!D) return;
+  document.querySelectorAll('[data-relogio]').forEach(el => {
+    const l = D.leiloes.find(x => x.id === el.dataset.relogio);
+    if (!l) return;
+    el.textContent = restante(l);
+    el.classList.toggle('urgente', l.status === 'ao_vivo' &&
+      new Date(l.termina_em) - agora() < 6000);
+  });
+}
+setInterval(tique, 250);
+
+async function carregar() {
+  try {
+    const [r, d] = await api('/api/publico', null, token);
+    if (!r.ok) throw new Error(d.erro || 'Erro ao carregar');
+    D = d;
+    desvioRelogio = new Date(d.agora) - Date.now();
+    if (token && !d.eu) { token = ''; localStorage.removeItem('leilaoToken'); }
+    desenhar();
+  } catch (e) { aviso($('msg'), e.message); }
+}
+setInterval(() => { if (!dandoLance) carregar(); }, 2500);
+carregar();
+
+function focarEntrar() {
+  $('entrar').hidden = false;
+  $('entrar').scrollIntoView({ behavior: 'smooth' });
+  $('nome').focus();
+}
+async function entrar(btn) {
+  const restaurar = ocupado(btn, 'Entrando…');
+  const [r, d] = await api('/api/publico', {
+    acao: 'entrar', nome: $('nome').value,
+    whatsapp: $('whatsapp').value, codigo: $('codigo').value,
+  });
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível entrar');
+  token = d.token;
+  localStorage.setItem('leilaoToken', token);
+  aviso($('msg'), 'Conta pronta! Compre lances no Pix para participar.', 'ok');
+  carregar();
+}
+function sair() {
+  token = ''; localStorage.removeItem('leilaoToken'); carregar();
+}
+async function darLance(id, btn) {
+  if (dandoLance) return;
+  dandoLance = true;
+  const restaurar = ocupado(btn, 'Dando lance…');
+  const [r, d] = await api('/api/publico', { acao: 'lance', leilao_id: id }, token);
+  dandoLance = false;
+  restaurar();
+  if (!r.ok) { aviso($('msg'), d.erro || 'Não foi possível dar o lance'); }
+  else aviso($('msg'), 'Lance dado! Você está ganhando. 🏆', 'ok');
+  carregar();
+}
+function abrirComprar() {
+  if (!D || !D.eu) return focarEntrar();
+  $('comprar-pix').innerHTML = ''; aviso($('comprar-msg'), '');
+  $('dlg-comprar').showModal();
+}
+function qtd(n) { $('quantidade').value = n; }
+async function gerarPixLances(btn) {
+  const restaurar = ocupado(btn, 'Gerando Pix…');
+  const [r, d] = await api('/api/publico',
+    { acao: 'comprar_lances', quantidade: Number($('quantidade').value) }, token);
+  restaurar();
+  if (!r.ok) return aviso($('comprar-msg'), d.erro || 'Não foi possível gerar o Pix');
+  $('comprar-pix').innerHTML = pixHtml(d.pix, d.pix.quantidade_lances + ' lance(s) no Pix');
+  carregar();
+}
+async function pagarFinal(id, btn) {
+  const restaurar = ocupado(btn, 'Gerando Pix…');
+  const [r, d] = await api('/api/publico', { acao: 'pagar_preco_final', leilao_id: id }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível gerar o Pix');
+  $('final-corpo').innerHTML = d.ja_pago
+    ? '<div class="aviso ok">Preço final já pago. Parabéns! 🎉</div>'
+    : pixHtml(d.pix, 'Preço final no Pix');
+  $('dlg-final').showModal();
+  carregar();
+}
+</script>
+</body>
+</html>

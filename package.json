@@ -1,0 +1,1 @@
+{"description":"Leilão de centavos com lances comprados no Pix (Vercel + Supabase)","engines":{"node":">=18"},"name":"leilao-de-centavos","private":true,"version":"1.0.0"}
