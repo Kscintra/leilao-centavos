@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0f24">
+<title>Organizador — Leilão de Centavos</title>
+<link rel="stylesheet" href="/assets/estilo.css?v=20261218-1">
+</head>
+<body>
+<header class="topo">
+  <div class="logo">🔨</div>
+  <div style="flex:1;min-width:200px">
+    <h1>Painel do <span>Organizador</span></h1>
+    <p class="mut">Leilões, Pix recebidos, participantes e configurações.</p>
+  </div>
+  <div id="conta"></div>
+</header>
+
+<main>
+  <div id="msg"></div>
+
+  <section id="entrar" class="card">
+    <h3>Entrar com o PIN</h3>
+    <label>PIN do organizador
+      <input id="pin" type="password" inputmode="numeric" autocomplete="current-password"
+             placeholder="PIN definido na Vercel (ORGANIZADOR_PIN)">
+    </label>
+    <button onclick="entrar(this)">Entrar</button>
+  </section>
+
+  <div id="painel" hidden>
+    <nav class="abas">
+      <button data-aba="leiloes" class="ativa" onclick="aba('leiloes',this)">Leilões</button>
+      <button data-aba="pagamentos" onclick="aba('pagamentos',this)">Pix / pagamentos <span id="pendentes"></span></button>
+      <button data-aba="participantes" onclick="aba('participantes',this)">Participantes</button>
+      <button data-aba="config" onclick="aba('config',this)">Configurações</button>
+    </nav>
+
+    <section data-pagina="leiloes">
+      <div class="card">
+        <h3>Novo leilão</h3>
+        <div class="linha" style="margin-bottom:10px">
+          <span class="mut peq">Modelos rápidos:</span>
+          <button class="sec peqbtn" onclick="modelo('Videogame novo lacrado',4000)">Videogame R$ 4.000</button>
+          <button class="sec peqbtn" onclick="modelo('Celular novo lacrado',2500)">Celular R$ 2.500</button>
+          <button class="sec peqbtn" onclick="modelo('Fone sem fio premium',600)">Fone R$ 600</button>
+          <button class="sec peqbtn" onclick="modelo('Pix de R$ 500 na conta',500)">Pix R$ 500</button>
+        </div>
+        <label>Título do produto<input id="titulo" placeholder="Ex.: Videogame novo lacrado"></label>
+        <label>Descrição<textarea id="descricao" rows="2" placeholder="Detalhes, entrega, garantia…"></textarea></label>
+        <label>Foto (galeria/câmera)<input id="foto" type="file" accept="image/*"></label>
+        <div id="foto-previa"></div>
+        <label>ou link da foto (https)<input id="foto-url" placeholder="https://…"></label>
+        <div class="linha">
+          <label class="cresce">Valor de mercado (R$)<input id="valor-mercado" type="number" step="0.01" min="0" value="0"></label>
+          <label class="cresce">Preço inicial (R$)<input id="preco-inicial" type="number" step="0.01" min="0" value="0"></label>
+        </div>
+        <div class="linha">
+          <label class="cresce">Sobe por lance (R$)<input id="incremento" type="number" step="0.01" min="0.01" value="0.01"></label>
+          <label class="cresce">Cronômetro (segundos)<input id="tempo" type="number" min="5" max="600" value="15"></label>
+        </div>
+        <div class="linha">
+          <label class="cresce">Início
+            <select id="iniciar" onchange="$('quando').hidden = this.value !== 'agendar'">
+              <option value="agora">Ao vivo agora</option>
+              <option value="agendar">Agendar</option>
+            </select></label>
+          <label class="cresce" id="quando" hidden>Data/hora<input id="inicia-em" type="datetime-local"></label>
+        </div>
+        <button onclick="criarLeilao(this)">Criar leilão</button>
+      </div>
+      <h2>Leilões</h2>
+      <div id="lista-leiloes"></div>
+    </section>
+
+    <section data-pagina="pagamentos" hidden>
+      <p class="mut">Confira o Pix recebido na sua conta e toque em <b>Confirmar</b>:
+        lances caem no saldo do participante na hora.</p>
+      <div id="lista-pagamentos" class="card rolagem"></div>
+    </section>
+
+    <section data-pagina="participantes" hidden>
+      <div id="lista-participantes" class="card rolagem"></div>
+    </section>
+
+    <section data-pagina="config" hidden>
+      <div class="card">
+        <h3>Pix e preço do lance</h3>
+        <label>Chave Pix<input id="pix-chave"></label>
+        <label>Nome do recebedor<input id="pix-nome"></label>
+        <label>Cidade<input id="pix-cidade"></label>
+        <label>Preço de cada lance (R$)<input id="preco-lance" type="number" step="0.01" min="0.01"></label>
+        <button onclick="salvarConfig(this)">Salvar</button>
+      </div>
+      <div class="card">
+        <h3>Trocar PIN do organizador</h3>
+        <label>PIN atual<input id="pin-atual" type="password"></label>
+        <label>Novo PIN (mín. 6)<input id="pin-novo" type="password"></label>
+        <label>Confirmar novo PIN<input id="pin-conf" type="password"></label>
+        <button onclick="trocarPin(this)">Trocar PIN</button>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script src="/assets/comum.js?v=20261218-1"></script>
+<script>
+let token = sessionStorage.getItem('leilaoOrganizador') || '';
+let D = null, fotoData = '';
+
+function aba(nome, btn) {
+  document.querySelectorAll('[data-pagina]').forEach(p => p.hidden = p.dataset.pagina !== nome);
+  document.querySelectorAll('[data-aba]').forEach(b => b.classList.toggle('ativa', b === btn));
+}
+async function entrar(btn) {
+  const restaurar = ocupado(btn, 'Entrando…');
+  const [r, d] = await api('/api/organizador', { acao: 'entrar', pin: $('pin').value });
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'PIN incorreto');
+  token = d.token;
+  sessionStorage.setItem('leilaoOrganizador', token);
+  aviso($('msg'), '');
+  carregar();
+}
+function sair() {
+  token = ''; sessionStorage.removeItem('leilaoOrganizador');
+  $('painel').hidden = true; $('entrar').hidden = false; $('conta').innerHTML = '';
+}
+async function carregar() {
+  if (!token) return;
+  const [r, d] = await api('/api/organizador', null, token);
+  if (!r.ok) { sair(); return aviso($('msg'), d.erro || 'Entre novamente'); }
+  D = d;
+  $('entrar').hidden = true; $('painel').hidden = false;
+  $('conta').innerHTML = '<button class="sec peqbtn" onclick="sair()">Sair</button>';
+  desenhar();
+}
+setInterval(() => { if (token && !document.hidden) carregar(); }, 5000);
+carregar();
+
+function desenhar() {
+  const pendentes = D.pagamentos.filter(p => p.status === 'pendente').length;
+  $('pendentes').textContent = pendentes ? `(${pendentes})` : '';
+  $('lista-leiloes').innerHTML = D.leiloes.length ? D.leiloes.map(l => `
+    <div class="card"><div class="linha">
+      <div class="cresce"><h3>${esc(l.titulo)}</h3>
+        <p class="mut">${esc(l.status)} · preço <b>${money(l.preco_atual)}</b> ·
+        ${l.total_lances} lance(s) · líder/vencedor:
+        ${esc(l.vencedor_nome || l.lider_nome || '—')}
+        ${l.vencedor_whatsapp ? ' · <a style="color:var(--ciano)" target="_blank" href="https://wa.me/' + esc(l.vencedor_whatsapp) + '">WhatsApp do vencedor</a>' : ''}
+        ${l.status === 'encerrado' ? (l.preco_final_pago
+          ? ' · <b style="color:#4ade80">preço final pago</b>' : ' · preço final pendente') : ''}
+        <br>${l.status === 'agendado' ? 'Começa ' + dataHora(l.inicia_em)
+          : l.status === 'ao_vivo' ? 'Termina ' + dataHora(l.termina_em) : ''}</p></div>
+      ${l.status === 'agendado' ? `<button class="peqbtn" onclick="acaoLeilao('iniciar_leilao','${l.id}',this)">Iniciar agora</button>` : ''}
+      ${l.status === 'ao_vivo' ? `<button class="sec peqbtn" onclick="acaoLeilao('encerrar_leilao','${l.id}',this)">Encerrar</button>` : ''}
+      ${l.status !== 'encerrado' && l.status !== 'cancelado'
+        ? `<button class="perigo peqbtn" onclick="if(confirm('Cancelar este leilão?'))acaoLeilao('cancelar_leilao','${l.id}',this)">Cancelar</button>` : ''}
+    </div></div>`).join('') : '<p class="mut">Nenhum leilão ainda. Crie o primeiro acima.</p>';
+
+  $('lista-pagamentos').innerHTML = D.pagamentos.length
+    ? '<table><tr><th>Data</th><th>Participante</th><th>Tipo</th><th>Valor</th><th>Status</th><th></th></tr>' +
+      D.pagamentos.map(p => `<tr><td>${dataHora(p.criado_em)}</td>
+        <td>${esc(p.participante_nome)}<br><span class="mut peq">${esc(p.participante_whatsapp)}</span></td>
+        <td>${p.tipo === 'lances' ? p.quantidade_lances + ' lance(s)'
+          : 'Preço final · ' + esc(p.leilao_titulo || '')}
+          <br><span class="mut peq">${esc(p.referencia)}</span></td>
+        <td>${money(p.valor)}</td><td>${esc(p.status)}</td>
+        <td>${p.status === 'pendente'
+          ? `<button class="peqbtn" onclick="confirmarPagamento('${p.id}',this)">Confirmar Pix</button>
+             <button class="perigo peqbtn" onclick="recusarPagamento('${p.id}',this)">Recusar</button>` : ''}</td>
+        </tr>`).join('') + '</table>'
+    : '<p class="mut">Nenhum pagamento ainda.</p>';
+
+  $('lista-participantes').innerHTML = D.participantes.length
+    ? '<table><tr><th>Nome</th><th>WhatsApp</th><th>Saldo</th><th></th></tr>' +
+      D.participantes.map(p => `<tr><td>${esc(p.nome)}${p.ativo ? '' : ' (desativado)'}</td>
+        <td><a style="color:var(--ciano)" target="_blank" href="https://wa.me/${esc(p.whatsapp)}">${esc(p.whatsapp)}</a></td>
+        <td><b>${p.saldo_lances}</b> lance(s)</td>
+        <td><button class="sec peqbtn" onclick="ajustarSaldo('${p.id}',10,this)">+10</button>
+            <button class="sec peqbtn" onclick="ajustarSaldo('${p.id}',-10,this)">−10</button>
+            <button class="sec peqbtn" onclick="alternarParticipante('${p.id}',${!p.ativo},this)">${p.ativo ? 'Desativar' : 'Ativar'}</button></td>
+        </tr>`).join('') + '</table>'
+    : '<p class="mut">Nenhum participante ainda.</p>';
+
+  const c = D.configuracao;
+  if (document.activeElement.id !== 'pix-chave') $('pix-chave').value = c.pix.chave || '';
+  if (document.activeElement.id !== 'pix-nome') $('pix-nome').value = c.pix.nome || '';
+  if (document.activeElement.id !== 'pix-cidade') $('pix-cidade').value = c.pix.cidade || '';
+  if (document.activeElement.id !== 'preco-lance') $('preco-lance').value = c.preco_lance;
+}
+
+function modelo(titulo, valor) {
+  $('titulo').value = titulo; $('valor-mercado').value = valor;
+  $('preco-inicial').value = 0; $('incremento').value = 0.01; $('tempo').value = 15;
+  $('titulo').scrollIntoView({ behavior: 'smooth' });
+}
+$('foto').addEventListener('change', async e => {
+  const arquivo = e.target.files[0];
+  if (!arquivo) return;
+  fotoData = await comprimirFoto(arquivo);
+  $('foto-previa').innerHTML =
+    `<img src="${fotoData}" alt="Prévia" style="max-width:220px;border-radius:14px;margin-bottom:10px">`;
+});
+async function criarLeilao(btn) {
+  const restaurar = ocupado(btn, 'Criando…');
+  const [r, d] = await api('/api/organizador', {
+    acao: 'criar_leilao', titulo: $('titulo').value, descricao: $('descricao').value,
+    foto_url: fotoData || $('foto-url').value,
+    valor_mercado: Number($('valor-mercado').value),
+    preco_inicial: Number($('preco-inicial').value),
+    incremento: Number($('incremento').value),
+    tempo_segundos: Number($('tempo').value),
+    iniciar: $('iniciar').value,
+    inicia_em: $('inicia-em').value ? new Date($('inicia-em').value).toISOString() : null,
+  }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível criar');
+  aviso($('msg'), 'Leilão criado!', 'ok');
+  fotoData = ''; $('foto').value = ''; $('foto-previa').innerHTML = ''; $('titulo').value = '';
+  carregar();
+}
+async function acaoLeilao(acao, id, btn) {
+  const restaurar = ocupado(btn, 'Aguarde…');
+  const [r, d] = await api('/api/organizador', { acao, id }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível');
+  carregar();
+}
+async function confirmarPagamento(id, btn) {
+  const restaurar = ocupado(btn, 'Confirmando…');
+  const [r, d] = await api('/api/organizador', { acao: 'confirmar_pagamento', id }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível confirmar');
+  aviso($('msg'), d.ja_confirmado ? 'Esse Pix já estava confirmado.' : 'Pix confirmado e lances creditados!', 'ok');
+  carregar();
+}
+async function recusarPagamento(id, btn) {
+  const restaurar = ocupado(btn, 'Recusando…');
+  const [r, d] = await api('/api/organizador', { acao: 'recusar_pagamento', id }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível recusar');
+  carregar();
+}
+async function ajustarSaldo(id, delta, btn) {
+  const restaurar = ocupado(btn, '…');
+  const [r, d] = await api('/api/organizador', { acao: 'ajustar_saldo', id, delta }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível ajustar');
+  carregar();
+}
+async function alternarParticipante(id, ativo, btn) {
+  const restaurar = ocupado(btn, '…');
+  const [r, d] = await api('/api/organizador', { acao: 'alternar_participante', id, ativo }, token);
+  restaurar();
+  if (!r.ok) return aviso($('msg'), d.erro || 'Não foi possível');
+  carregar();
+}
+async function salvarConfig(btn) {
+  const restaurar = ocupado(btn, 'Salvando…');
+  const [r, d] = await api('/api/organizador', {
+    acao: 'salvar_configuracao', pix_chave: $('pix-chave').value,
+    pix_nome: $('pix-nome').value, pix_cidade: $('pix-cidade').value,
+    preco_lance: Number($('preco-lance').value),
+  }, token);
+  restaurar();
+  aviso($('msg'), r.ok ? 'Configurações salvas!' : (d.erro || 'Não foi possível salvar'),
+    r.ok ? 'ok' : 'erro');
+  if (r.ok) carregar();
+}
+async function trocarPin(btn) {
+  const restaurar = ocupado(btn, 'Trocando…');
+  const [r, d] = await api('/api/organizador', {
+    acao: 'trocar_pin', pin_atual: $('pin-atual').value,
+    pin_novo: $('pin-novo').value, pin_confirmacao: $('pin-conf').value,
+  }, token);
+  restaurar();
+  aviso($('msg'), r.ok ? 'PIN trocado! Use o novo PIN na próxima entrada.'
+    : (d.erro || 'Não foi possível trocar'), r.ok ? 'ok' : 'erro');
+  if (r.ok) { $('pin-atual').value = $('pin-novo').value = $('pin-conf').value = ''; }
+}
+</script>
+</body>
+</html>
